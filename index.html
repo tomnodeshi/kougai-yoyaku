@@ -20,6 +20,7 @@ header{position:sticky;top:0;background:#fff;box-shadow:0 1px 5px #0003;z-index:
 .bg span{position:relative;z-index:2}
 .bg.away span{font-size:17px;font-weight:700}.bg.away.wide span{font-size:28px}
 .bg,.ev{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#main{touch-action:pan-y}
 #head{touch-action:pan-y;-webkit-user-select:none;user-select:none}
 .drag{box-shadow:0 4px 14px #0006;opacity:.85;z-index:4!important}
 .bg.free{background:#ceead6;color:#0d652d}.bg.away{background:#dadce0;color:#202124}
@@ -77,7 +78,8 @@ function run(v){
   return out.sort((a,b)=>a.date.localeCompare(b.date));
 }
 const newId=()=>'e'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-let data=null, day=iso(new Date()), view='cal', waiting=0, undoOp=null, queue=Promise.resolve();
+const monday=d=>addDays(d,-((toDate(d).getDay()+6)%7));
+let data=null, day=iso(new Date()), first=monday(day), view='cal', waiting=0, undoOp=null, queue=Promise.resolve();
 const color=w=>COLORS[Math.max(0,data.members.indexOf(w))%COLORS.length];
 const KEY=(()=>{const m=location.hash.match(/k=([^&]+)/);try{if(m)localStorage.setItem('lab_k',m[1]);return m?m[1]:localStorage.getItem('lab_k')||''}catch(e){return m?m[1]:''}})();
 
@@ -130,14 +132,13 @@ function header(){
   if(view!=='cal'){h.appendChild(el('b',null,view==='list'?'これからの予約':'メンバー（'+data.members.length+'人）'));return}
   const bar=el('div','bar');h.appendChild(bar);
   const btn=(t,f)=>{const b=el('button',null,t);b.onclick=f;bar.appendChild(b)};
-  btn('‹ 前の週',()=>{day=addDays(day,-7);render()});
-  bar.appendChild(el('b',null,toDate(day).getFullYear()+'年'+(toDate(day).getMonth()+1)+'月'));
-  btn('今日',()=>{day=iso(new Date());render()});
-  btn('次の週 ›',()=>{day=addDays(day,7);render()});
+  btn('‹ 前の週',()=>shiftDays(-7));
+  bar.appendChild(el('b',null,toDate(addDays(first,3)).getFullYear()+'年'+(toDate(addDays(first,3)).getMonth()+1)+'月'));
+  btn('今日',()=>{day=iso(new Date());first=monday(day);render()});
+  btn('次の週 ›',()=>shiftDays(7));
   const days=el('div','days');h.appendChild(days);
-  const monday=addDays(day,-((toDate(day).getDay()+6)%7));
   for(let i=0;i<7;i++){
-    const d=addDays(monday,i), b=el('button',(d===day?'on ':'')+dayClass(d),WD[toDate(d).getDay()]);
+    const d=addDays(first,i), b=el('button',(d===day?'on ':'')+dayClass(d),WD[toDate(d).getDay()]);
     b.appendChild(el('b',null,toDate(d).getDate()));
     b.onclick=()=>{day=d;render()};days.appendChild(b);
   }
@@ -185,36 +186,63 @@ function longPress(node,begin){
   node.addEventListener('mousedown',ev=>{if(ev.button===0&&Date.now()-touched>800)start(ev.clientX,ev.clientY,false)});
   node.addEventListener('contextmenu',ev=>ev.preventDefault());
 }
-// items=まとめて表示している予定。1日分なら別の日にも動かせる
-function draggable(node,items,week){
+// items=同じ内容で日が続く予定（予約は1件）。上下の端=時間、左右の端=日数、真ん中=移動
+function draggable(node,items,week,cells,from,to){
   longPress(node,(x,y,pageY)=>{
-    const v=items[0], r=node.getBoundingClientRect(), edge=Math.min(14,r.height/3);
-    const mode=y-r.top<=edge?'top':r.bottom-y<=edge?'bottom':'move';
-    const colW=$('#area').clientWidth/7, col=week.indexOf(v.date), left0=node.offsetLeft;
-    let s=v.s,e=v.e,shift=0;
+    const v=items[0], book=v.type==='book', whole=allDay(v), d0=v.date, d1=items[items.length-1].date;
+    const len=items.length, r=node.getBoundingClientRect(), ey=Math.min(14,r.height/3), ex=Math.min(14,r.width/4);
+    // 終日は画面に出ている時間（8時〜21時など）を端にする
+    const s0=whole?from*60:v.s, e0=whole?to*60:v.e;
+    const mode=!book&&x-r.left<=ex&&cells[0].date===d0?'left':!book&&r.right-x<=ex&&cells[cells.length-1].date===d1?'right'
+      :y-r.top<=ey?'top':r.bottom-y<=ey?'bottom':'move';
+    const colW=$('#area').clientWidth/7, left0=node.offsetLeft, width0=node.offsetWidth, base=parseFloat(node.dataset.top), h0=node.offsetHeight;
+    let s=s0,e=e0,a=d0,b=d1,px=x,py=pageY,cy=y;
     node.classList.add('drag');
-    const tag=el('b',null,hm(s)+'〜'+hm(e));tag.style.cssText='position:absolute;left:0;top:0;background:#202124;color:#fff;font-size:11px;padding:1px 3px;z-index:5';node.appendChild(tag);
+    const tag=el('b');tag.style.cssText='position:absolute;left:0;top:'+Math.max(0,pageY-scrollY-r.top-44)+'px;background:#202124;color:#fff;font-size:11px;padding:2px 4px;z-index:5;white-space:pre';node.appendChild(tag);
+    const times=()=>whole&&s===s0&&e===e0?[0,1440]:[s,e];
+    const draw=()=>{
+      const delta=(py-pageY)*60/PX, dd=Math.round((px-x)/colW);
+      s=s0;e=e0;a=d0;b=d1;
+      if(mode==='top')s=clamp(snap(s0+delta),0,e0-30);
+      else if(mode==='bottom')e=clamp(snap(e0+delta),s0+30,1440);
+      else if(mode==='left'){a=addDays(d0,Math.min(dd,len-1));node.style.left=left0+Math.min(dd,len-1)*colW+'px';node.style.width=width0-Math.min(dd,len-1)*colW+'px'}
+      else if(mode==='right'){b=addDays(d1,Math.max(dd,1-len));node.style.width=width0+Math.max(dd,1-len)*colW+'px'}
+      else{
+        if(!whole){const d=clamp(snap(delta),-s0,1440-e0);s=s0+d;e=e0+d}
+        a=addDays(d0,dd);b=addDays(d1,dd);node.style.left=left0+dd*colW+'px';
+      }
+      if(mode==='top'||mode==='bottom'||(mode==='move'&&!whole)){
+        node.style.top=base+(s-s0)*PX/60+'px';node.style.height=Math.max(22,h0+((e-s)-(e0-s0))*PX/60)+'px';
+      }
+      const[ts,te]=times();
+      tag.textContent=md(a)+(a!==b?'〜'+md(b):'')+'\n'+(ts===0&&te===1440?'終日':hm(ts)+'〜'+hm(te));
+    };
+    draw();
+    // 画面の上下の端まで引いたら自動で送る
+    const scroller=setInterval(()=>{const h=$('#head').getBoundingClientRect().bottom;const step=cy<h+30?-14:cy>innerHeight-90?14:0;if(step){const before=scrollY;scrollBy(0,step);if(scrollY!==before){py+=scrollY-before;draw()}}},30);
     return {
-      move(px,py){
-        const delta=(py-pageY)*60/PX;
-        if(mode==='move'){const d=clamp(snap(delta),-v.s,1440-v.e);s=v.s+d;e=v.e+d;
-          if(items.length===1){shift=clamp(Math.round((px-x)/colW),-col,6-col);node.style.left=left0+shift*colW+'px'}}
-        else if(mode==='top')s=clamp(snap(v.s+delta),0,v.e-30);
-        else e=clamp(snap(v.e+delta),v.s+30,1440);
-        const base=parseFloat(node.dataset.top);
-        node.style.top=base+(s-v.s)*PX/60+'px';node.style.height=Math.max(22,(e-s)*PX/60)+'px';
-        tag.textContent=(shift?jp(addDays(v.date,shift))+' ':'')+hm(s)+'〜'+hm(e);
-      },
+      move(mx,my){px=mx;py=my;cy=my-scrollY;draw()},
       end(save){
-        if(save&&(s!==v.s||e!==v.e||shift))apply([],items.map(x=>({...x,s,e,date:addDays(x.date,shift)})));
+        clearInterval(scroller);
+        const[ts,te]=times();
+        if(save&&(ts!==v.s||te!==v.e||a!==d0||b!==d1)){
+          const adds=[];
+          for(let d=a;d<=b;d=addDays(d,1)){const old=items.find(x=>x.date===d);adds.push({...v,id:old?old.id:items.length===1&&a===b?v.id:newId(),date:d,s:ts,e:te})}
+          const keep=adds.map(x=>x.id);
+          // 移した先に同じ内容があれば重ねない
+          const dup=data.events.filter(x=>x.date>=a&&x.date<=b&&same(x,{...v,s:ts,e:te}));
+          apply([...new Set([...items,...dup].map(x=>x.id))].filter(i=>!keep.includes(i)),adds);
+        }
         const top=scrollY;render();scrollTo(0,top);
       }
     };
   });
 }
+function shiftDays(n){first=addDays(first,n);day=addDays(day,n);render()}
+// 保存した日が画面の外なら、その週を表示する
+function show(d){day=d;if(d<first||d>addDays(first,6))first=monday(d)}
 function calendar(main){
-  const monday=addDays(day,-((toDate(day).getDay()+6)%7));
-  const week=[0,1,2,3,4,5,6].map(i=>addDays(monday,i));
+  const week=[0,1,2,3,4,5,6].map(i=>addDays(first,i));
   const shown=data.events.filter(v=>week.includes(v.date));
   const timed=shown.filter(v=>!allDay(v));
   const from=Math.min(8,...timed.map(v=>Math.floor(v.s/60))), to=Math.max(21,...timed.map(v=>Math.ceil(v.e/60)));
@@ -238,7 +266,7 @@ function calendar(main){
     b.appendChild(el('span',null,v.type==='away'?(v.note||'対応不可'):'空き\n'+(all.length>1?md(all[0].date)+'〜'+md(last.date)+'\n':'')+span(v)+(v.note?'\n'+v.note:'')));
     b.style.top=top+'px';b.style.height=bottom-top+'px';
     b.style.left=i*100/7+'%';b.style.width=cells.length*100/7+'%';
-    b.dataset.top=top;if(!allDay(v))draggable(b,cells,week);
+    b.dataset.top=top;draggable(b,all,week,cells,from,to);
     b.onclick=e=>{e.stopPropagation();if(Date.now()<noClick)return;const d=week[column(e)];edit(cells.find(x=>x.date===d)||v)};
     area.appendChild(b);
   });
@@ -251,7 +279,7 @@ function calendar(main){
       b.style.left=(i+v.lane*.8/v.n)*100/7+'%';b.style.width=.8/v.n*100/7+'%';b.style.background=color(v.who);
       b.appendChild(el('b',null,v.who));b.appendChild(el('div',null,hm(v.s)));
       if(v.note)b.appendChild(el('div',null,v.note));
-      b.dataset.top=y(v.s);draggable(b,[v],week);
+      b.dataset.top=y(v.s);draggable(b,[v],week,[v],from,to);
       b.onclick=()=>{if(Date.now()>=noClick)edit(v)};area.appendChild(b);
     });
   });
@@ -317,7 +345,7 @@ function form(parent,v){
 function open(title){const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,title));if(!d.open)d.showModal();return d}
 function edit(v,preset){
   const d=open(v?'予定を直す':'予定を追加'), read=form(d,v||preset);
-  button(d,'保存','',()=>{const r=read();if(r){d.close();day=r[0].date;apply([],r)}});
+  button(d,'保存','',()=>{const r=read();if(r){d.close();show(r[0].date);apply([],r)}});
   if(v)button(d,'削除','red',()=>{if(confirm('この予定を削除しますか？')){d.close();apply([v.id],[])}});
   const all=v&&v.type!=='book'?run(v):[];
   if(all.length>1)button(d,md(all[0].date)+'〜'+md(all[all.length-1].date)+'をまとめて削除','red',()=>{if(confirm(all.length+'日分をすべて削除しますか？')){d.close();apply(all.map(x=>x.id),[])}});
@@ -353,7 +381,7 @@ function confirmAI(res){
   else button(d,'登録','',()=>{
     const out=rows.map(f=>f());if(out.includes(null))return;
     const rm=out.filter(o=>o.remove).map(o=>o.remove), adds=out.filter(o=>o.add).flatMap(o=>o.add);
-    d.close();if(adds.length)day=adds[0].date;if(rm.length||adds.length)apply(rm,adds);
+    d.close();if(adds.length)show(adds[0].date);if(rm.length||adds.length)apply(rm,adds);
   });
   button(d,'閉じる','sub',()=>d.close());
 }
@@ -394,13 +422,24 @@ function voice(){
   button(d,'閉じる','sub',()=>d.close());
   d.addEventListener('close',()=>{closed=true;if(rec&&rec.state!=='inactive')rec.stop();stopMic()},{once:true});
 }
-// 上の日付を横に滑らせると週が変わる
-(()=>{const h=$('#head');let p=null;
-  h.addEventListener('pointerdown',e=>p=[e.clientX,e.clientY]);
-  h.addEventListener('pointercancel',()=>p=null);
-  h.addEventListener('pointerup',e=>{if(!p||!data||view!=='cal')return;const dx=e.clientX-p[0],dy=e.clientY-p[1];p=null;
-    if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5){noClick=Date.now()+400;day=addDays(day,dx<0?7:-7);render()}});
-  h.addEventListener('click',e=>{if(Date.now()<noClick){e.stopPropagation();e.preventDefault()}},true);
+// 横に滑らせると、カチカチと1日ずつ動く（上の日付でも予定表でも）
+(()=>{let p=null;
+  const down=e=>{if(data&&view==='cal'&&!$('#dlg').open&&e.isPrimary&&e.button===0)p={id:e.pointerId,x:e.clientX,y:e.clientY,n:0,on:false}};
+  $('#head').addEventListener('pointerdown',down);$('#main').addEventListener('pointerdown',down);
+  addEventListener('pointermove',e=>{
+    if(!p||e.pointerId!==p.id)return;
+    if(holding){p=null;return}
+    const dx=e.clientX-p.x,dy=e.clientY-p.y;
+    if(!p.on){if(Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){p=null;return}
+      if(Math.abs(dx)<12||Math.abs(dx)<Math.abs(dy)*1.5)return;
+      p.on=true;try{document.body.setPointerCapture(p.id)}catch(err){}}
+    const step=Math.min(60,Math.max(36,$('#head').clientWidth/9)), n=Math.trunc(dx/step);
+    if(n!==p.n){const y=scrollY;shiftDays(p.n-n);scrollTo(0,y);p.n=n;if(navigator.vibrate)navigator.vibrate(8)}
+  });
+  const end=e=>{if(p&&e.pointerId===p.id){if(p.on)noClick=Date.now()+400;p=null}};
+  addEventListener('pointerup',end);addEventListener('pointercancel',end);
+  // 滑らせた直後のタップは無視する
+  addEventListener('click',e=>{if(Date.now()<noClick&&e.target.closest('#head,#main')){e.stopPropagation();e.preventDefault()}},true);
 })();
 // 画面下のタブとボタン
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{if(data){view=b.dataset.v;render();scrollTo(0,0)}});
