@@ -53,6 +53,8 @@ const jp=s=>{const d=toDate(s);return (d.getMonth()+1)+'/'+d.getDate()+'（'+WD[
 const hm=m=>Math.floor(m/60)+':'+pad(m%60);
 const toMin=t=>{const x=/^(\d{1,2}):(\d{2})$/.exec(t||'');return x?+x[1]*60+ +x[2]:null};
 const tv=m=>pad(Math.floor(Math.min(m,1439)/60))+':'+pad(Math.min(m,1439)%60);
+const allDay=v=>v.s===0&&v.e===1440;
+const span=v=>allDay(v)?'終日':hm(v.s)+'–'+hm(v.e);
 const newId=()=>'e'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 let data=null, day=iso(new Date()), view='cal', waiting=0, undoOp=null, queue=Promise.resolve();
 const color=w=>COLORS[Math.max(0,data.members.indexOf(w))%COLORS.length];
@@ -126,7 +128,8 @@ function lanes(list){
 }
 function calendar(main){
   const todays=data.events.filter(v=>v.date===day);
-  const from=Math.min(8,...todays.map(v=>Math.floor(v.s/60))), to=Math.max(21,...todays.map(v=>Math.ceil(v.e/60)));
+  const timed=todays.filter(v=>!allDay(v));
+  const from=Math.min(8,...timed.map(v=>Math.floor(v.s/60))), to=Math.max(21,...timed.map(v=>Math.ceil(v.e/60)));
   const y=m=>(m/60-from)*PX;
   const grid=el('div');grid.id='grid';grid.style.height=(to-from)*PX+'px';main.appendChild(grid);
   for(let h=from;h<=to;h++){const line=el('div','h');line.style.top=(h-from)*PX+'px';line.appendChild(el('span',null,h+':00'));grid.appendChild(line)}
@@ -135,8 +138,9 @@ function calendar(main){
     const s=Math.min(1380,Math.floor(((e.clientY-area.getBoundingClientRect().top)/PX+from)*2)*30);
     edit(null,{type:'book',date:day,s,e:s+30})};
   todays.filter(v=>v.type!=='book').forEach(v=>{
-    const b=el('div','bg '+v.type);b.style.top=y(v.s)+'px';b.style.height=y(v.e)-y(v.s)+'px';
-    const t=el('span',null,(v.type==='free'?'先生 空き ':'先生 不在 ')+hm(v.s)+'–'+hm(v.e)+(v.note?' '+v.note:'')+' ✎');
+    const b=el('div','bg '+v.type);const top=allDay(v)?0:y(v.s), bottom=allDay(v)?(to-from)*PX:y(v.e);
+    b.style.top=top+'px';b.style.height=bottom-top+'px';
+    const t=el('span',null,(v.type==='free'?'先生 空き ':'先生 不在 ')+span(v)+(v.note?' '+v.note:'')+' ✎');
     t.onclick=e=>{e.stopPropagation();edit(v)};b.appendChild(t);area.appendChild(b);
   });
   lanes(todays.filter(v=>v.type==='book')).forEach(v=>{
@@ -184,13 +188,15 @@ function form(parent,v){
   const names=[...new Set([...data.members,...(v.who?[v.who]:[])])];
   const who=field(box,'誰が対応してもらう？',select([['','選んでください'],...names.map(m=>[m,m])],v.who||''));
   const date=field(box,'日にち',input('date',v.date||day));
+  const whole=el('input');whole.type='checkbox';whole.style.width='auto';whole.checked=allDay(v);
+  const wl=el('label',null,' 終日（時刻を決めない）');wl.prepend(whole);box.appendChild(wl);
   const two=el('div','two');box.appendChild(two);
-  const s=field(two,'開始',input('time',v.s!=null?tv(v.s):''));
-  const e=field(two,'終了',input('time',v.e!=null?tv(v.e):''));
+  const s=field(two,'開始',input('time',v.s!=null&&!allDay(v)?tv(v.s):''));
+  const e=field(two,'終了',input('time',v.e!=null&&!allDay(v)?tv(v.e):''));
   const note=field(box,'内容（例：梗概1回目）',input('text',v.note||''));note.maxLength=100;
   const warn=el('div','warn');box.appendChild(warn);
-  const read=()=>({id:v.id||newId(),type:type.value,date:date.value,s:toMin(s.value),e:toMin(e.value),who:type.value==='book'?who.value:'',note:note.value.trim()});
-  const check=()=>{who.parentNode.hidden=type.value!=='book';const r=read();warn.textContent=r.s!=null&&r.e>r.s?warning(r):''};
+  const read=()=>({id:v.id||newId(),type:type.value,date:date.value,s:whole.checked&&type.value!=='book'?0:toMin(s.value),e:whole.checked&&type.value!=='book'?1440:toMin(e.value),who:type.value==='book'?who.value:'',note:note.value.trim()});
+  const check=()=>{who.parentNode.hidden=type.value!=='book';wl.hidden=type.value==='book';two.hidden=whole.checked&&type.value!=='book';const r=read();warn.textContent=r.s!=null&&r.e>r.s?warning(r):''};
   box.oninput=box.onchange=check;check();
   return ()=>{
     const r=read();
@@ -215,15 +221,16 @@ function confirmAI(res){
     const s=toMin(c.start), e=toMin(c.end==='24:00'?'23:59':c.end);
     if(c.action==='delete'){
       data.events.filter(v=>(!c.type||v.type===c.type)&&v.date===c.date&&(!c.who||v.who===c.who)&&(s==null||(v.s<(e||s+1)&&s<v.e))).forEach(v=>{
-        const l=el('label',null,' 削除：'+jp(v.date)+' '+hm(v.s)+'–'+hm(v.e)+' '+(v.who||LABEL[v.type])), box=el('input');
+        const l=el('label',null,' 削除：'+jp(v.date)+' '+span(v)+' '+(v.who||LABEL[v.type])), box=el('input');
         box.type='checkbox';box.checked=true;box.style.width='auto';l.prepend(box);d.appendChild(l);
         rows.push(()=>box.checked?{remove:v.id}:{});
       });
       return;
     }
+    const whole=(c.type==='free'||c.type==='away')&&!c.start&&!c.end;
     const f=el('fieldset');d.appendChild(f);
     const l=el('label',null,' これを登録する'), use=el('input');use.type='checkbox';use.checked=true;use.style.width='auto';l.prepend(use);f.appendChild(l);
-    const read=form(f,{type:LABEL[c.type]?c.type:'book',date:c.date,s,e,who:c.who,note:c.note});
+    const read=form(f,{type:LABEL[c.type]?c.type:'book',date:c.date,s:whole?0:s,e:whole?1440:e,who:c.who,note:c.note});
     rows.push(()=>{if(!use.checked)return {};const r=read();return r?{add:r}:null});
   });
   if(!rows.length)d.appendChild(el('p',null,'予定が見つかりませんでした。日にちと時刻を入れて、もう一度お願いします。'));
