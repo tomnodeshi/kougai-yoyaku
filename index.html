@@ -128,7 +128,7 @@ function header(){
     b.onclick=()=>{day=d;render()};days.appendChild(b);
   }
   h.appendChild(el('div',null,'')).id='status';
-  $('#status').textContent='緑＝先生の空き　灰色＝不在';
+  $('#status').textContent='緑＝先生の空き　灰色＝対応不可';
 }
 // 時間が重なる予約は横に並べる
 function lanes(list){
@@ -165,7 +165,7 @@ function calendar(main){
     const all=run(v), last=all[all.length-1];
     const top=allDay(v)?0:y(v.s), bottom=allDay(v)?(to-from)*PX:y(v.e);
     const b=el('div','bg '+v.type);
-    b.appendChild(el('span',null,(v.type==='free'?'空き':'不在')+'\n'+(all.length>1?md(all[0].date)+'〜'+md(last.date)+'\n':'')+span(v)+(v.note?'\n'+v.note:'')));
+    b.appendChild(el('span',null,v.type==='away'?(v.note||'対応不可'):'空き\n'+(all.length>1?md(all[0].date)+'〜'+md(last.date)+'\n':'')+span(v)+(v.note?'\n'+v.note:'')));
     b.style.top=top+'px';b.style.height=bottom-top+'px';
     b.style.left=i*100/7+'%';b.style.width=cells.length*100/7+'%';
     b.onclick=e=>{e.stopPropagation();const d=week[column(e)];edit(cells.find(x=>x.date===d)||v)};
