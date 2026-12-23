@@ -83,7 +83,10 @@ function run(v){
 }
 const newId=()=>'e'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const monday=d=>addDays(d,-((toDate(d).getDay()+6)%7));
-let data=null, day=iso(new Date()), first=monday(day), view='cal', waiting=0, undoOp=null, queue=Promise.resolve();
+// この日より前は表示しない
+const START='2026-12-24';
+const later=(a,b)=>a>b?a:b;
+let data=null, day=later(iso(new Date()),START), first=later(monday(day),START), view='cal', waiting=0, undoOp=null, queue=Promise.resolve();
 const color=w=>COLORS[Math.max(0,data.members.indexOf(w))%COLORS.length];
 const KEY=(()=>{const m=location.hash.match(/k=([^&]+)/);try{if(m)localStorage.setItem('lab_k',m[1]);return m?m[1]:localStorage.getItem('lab_k')||''}catch(e){return m?m[1]:''}})();
 
@@ -138,7 +141,7 @@ function header(){
   const btn=(t,f)=>{const b=el('button',null,t);b.onclick=f;bar.appendChild(b)};
   btn('‹ 前の週',()=>shiftDays(-7));
   bar.appendChild(el('b',null,toDate(addDays(first,3)).getFullYear()+'年'+(toDate(addDays(first,3)).getMonth()+1)+'月'));
-  btn('今日',()=>{day=iso(new Date());first=monday(day);render()});
+  btn('今日',()=>{day=later(iso(new Date()),START);first=later(monday(day),START);render()});
   btn('次の週 ›',()=>shiftDays(7));
   const days=el('div','days');h.appendChild(days);
   for(let i=0;i<7;i++){
@@ -240,9 +243,9 @@ function draggable(node,items,week,cells,from,to){
     };
   });
 }
-function shiftDays(n){first=addDays(first,n);day=addDays(day,n);render()}
+function shiftDays(n){const next=later(addDays(first,n),START);day=later(addDays(day,toDate(next)-toDate(first)?Math.round((toDate(next)-toDate(first))/864e5):0),START);first=next;render()}
 // 保存した日が画面の外なら、その週を表示する
-function show(d){day=d;if(d<first||d>addDays(first,6))first=monday(d)}
+function show(d){day=later(d,START);if(d<first||d>addDays(first,6))first=later(monday(d),START)}
 function calendar(main){
   const week=[0,1,2,3,4,5,6].map(i=>addDays(first,i));
   const shown=data.events.filter(v=>week.includes(v.date));
@@ -288,7 +291,7 @@ function calendar(main){
   });
 }
 function list(main){
-  const today=iso(new Date());
+  const today=later(iso(new Date()),START);
   const books=data.events.filter(v=>v.type==='book'&&v.date>=today).sort((a,b)=>a.date.localeCompare(b.date)||a.s-b.s);
   const none=data.members.filter(m=>!books.some(v=>v.who===m));
   if(none.length)main.appendChild(el('div','card','まだ予約がない人：'+none.join('、')));
