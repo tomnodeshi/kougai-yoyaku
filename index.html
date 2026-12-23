@@ -23,6 +23,8 @@ header{position:sticky;top:0;background:#fff;box-shadow:0 1px 5px #0003;z-index:
 #main{touch-action:pan-y}
 #head{touch-action:pan-y;-webkit-user-select:none;user-select:none}
 .drag{box-shadow:0 4px 14px #0006;opacity:.85;z-index:4!important}
+.due{position:absolute;top:0;bottom:0;display:flex;align-items:center;justify-content:center;text-align:center;white-space:pre-line;background:#fdd663;color:#5c3c00;font-size:11px;font-weight:700;pointer-events:none}
+.days .due-day{background:#fdd663}
 .bg.free{background:#ceead6;color:#0d652d}.bg.away{background:#dadce0;color:#202124}
 .ev{position:absolute;z-index:3;border-radius:6px;border:1px solid #fff;font-size:11px;line-height:1.2;padding:1px 2px;overflow:hidden;cursor:pointer;color:#202124;word-break:break-all}
 .card{border:1px solid #e3e3e3;border-radius:10px;padding:10px;margin:8px;cursor:pointer}small{color:#70757a}
@@ -67,6 +69,8 @@ const span=v=>allDay(v)?'終日':hm(v.s)+'–'+hm(v.e);
 const HOLIDAYS=('2026:0101,0112,0211,0223,0320,0429,0503,0504,0505,0506,0720,0811,0921,0922,0923,1012,1103,1123;'+
   '2027:0101,0111,0211,0223,0321,0322,0429,0503,0504,0505,0719,0811,0920,0923,1011,1103,1123').split(';')
   .flatMap(x=>{const[y,list]=x.split(':');return list.split(',').map(d=>y+'-'+d.slice(0,2)+'-'+d.slice(2))});
+// 締切日（日付: 表示する文字）
+const DUE={'2027-01-19':'卒論梗概\n提出日'};
 const dayClass=d=>HOLIDAYS.includes(d)||toDate(d).getDay()===0?'sun':toDate(d).getDay()===6?'sat':'';
 const md=s=>{const d=toDate(s);return (d.getMonth()+1)+'/'+d.getDate()};
 // 同じ内容かどうか（日付以外が同じ）
@@ -138,12 +142,10 @@ function header(){
   btn('次の週 ›',()=>shiftDays(7));
   const days=el('div','days');h.appendChild(days);
   for(let i=0;i<7;i++){
-    const d=addDays(first,i), b=el('button',(d===day?'on ':'')+dayClass(d),WD[toDate(d).getDay()]);
+    const d=addDays(first,i), b=el('button',(d===day?'on ':'')+(DUE[d]?'due-day ':'')+dayClass(d),WD[toDate(d).getDay()]);
     b.appendChild(el('b',null,toDate(d).getDate()));
     b.onclick=()=>{day=d;render()};days.appendChild(b);
   }
-  h.appendChild(el('div',null,'')).id='status';
-  $('#status').textContent='緑＝先生の空き　灰色＝対応不可';
 }
 // 時間が重なる予約は横に並べる
 function lanes(list){
@@ -245,7 +247,7 @@ function calendar(main){
   const week=[0,1,2,3,4,5,6].map(i=>addDays(first,i));
   const shown=data.events.filter(v=>week.includes(v.date));
   const timed=shown.filter(v=>!allDay(v));
-  const from=Math.min(8,...timed.map(v=>Math.floor(v.s/60))), to=Math.max(21,...timed.map(v=>Math.ceil(v.e/60)));
+  const from=Math.min(10,...timed.map(v=>Math.floor(v.s/60))), to=Math.max(23,...timed.map(v=>Math.ceil(v.e/60)));
   const y=m=>(m/60-from)*PX;
   const grid=el('div');grid.id='grid';grid.style.height=(to-from)*PX+'px';main.appendChild(grid);
   for(let h=from;h<=to;h++){const line=el('div','h');line.style.top=(h-from)*PX+'px';line.appendChild(el('span',null,h+':00'));grid.appendChild(line)}
@@ -254,6 +256,7 @@ function calendar(main){
   area.onclick=e=>{if(e.target!==area||Date.now()<noClick)return;
     const s=Math.min(1380,Math.floor(((e.clientY-area.getBoundingClientRect().top)/PX+from)*2)*30);
     edit(null,{type:'book',date:week[column(e)],s,e:s+30})};
+  week.forEach((d,i)=>{if(!DUE[d])return;const c=el('div','due',DUE[d]);c.style.left=i*100/7+'%';c.style.width=100/7+'%';area.appendChild(c)});
   // 空き・不在：同じ内容が続く日は1つにまとめる（終日を下に敷く）
   const done=new Set();
   shown.filter(v=>v.type!=='book').sort((a,b)=>(b.e-b.s)-(a.e-a.s)||a.date.localeCompare(b.date)).forEach(v=>{
