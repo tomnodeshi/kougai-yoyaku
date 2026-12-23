@@ -18,6 +18,10 @@ header{position:sticky;top:0;background:#fff;box-shadow:0 1px 5px #0003;z-index:
 .col{position:absolute;top:0;bottom:0;border-left:1px solid #ccc;pointer-events:none;z-index:1}
 .bg{position:absolute;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;line-height:1.4;padding:2px;overflow:hidden;cursor:pointer;white-space:pre-line}
 .bg span{position:relative;z-index:2}
+.bg.away span{font-size:17px;font-weight:700}.bg.away.wide span{font-size:28px}
+.bg,.ev{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#head{touch-action:pan-y;-webkit-user-select:none;user-select:none}
+.drag{box-shadow:0 4px 14px #0006;opacity:.85;z-index:4!important}
 .bg.free{background:#ceead6;color:#0d652d}.bg.away{background:#dadce0;color:#202124}
 .ev{position:absolute;z-index:3;border-radius:6px;border:1px solid #fff;font-size:11px;line-height:1.2;padding:1px 2px;overflow:hidden;cursor:pointer;color:#202124;word-break:break-all}
 .card{border:1px solid #e3e3e3;border-radius:10px;padding:10px;margin:8px;cursor:pointer}small{color:#70757a}
@@ -77,6 +81,16 @@ let data=null, day=iso(new Date()), view='cal', waiting=0, undoOp=null, queue=Pr
 const color=w=>COLORS[Math.max(0,data.members.indexOf(w))%COLORS.length];
 const KEY=(()=>{const m=location.hash.match(/k=([^&]+)/);try{if(m)localStorage.setItem('lab_k',m[1]);return m?m[1]:localStorage.getItem('lab_k')||''}catch(e){return m?m[1]:''}})();
 
+// 録音ファイルのボタンは、管理者用リンクを一度開いた端末だけに出す
+let owner=false;
+(async()=>{try{
+  const m=location.hash.match(/&f=([^&]+)/), t=m?m[1]:localStorage.getItem('lab_f');
+  if(!t)return;
+  const h=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+  if(h!=='9def4f7d1b84b48334a5b8abe3ecdd149ebaf792bbe48503adc25f1ebb1f2b61')return;
+  owner=true;try{localStorage.setItem('lab_f',t)}catch(e){}
+  if(m)history.replaceState(null,'','#k='+KEY);
+}catch(e){}})();
 async function api(fn,args){
   const res=await fetch(API,{method:'POST',body:JSON.stringify({k:KEY,fn,args})});
   const j=await res.json();
@@ -142,6 +156,62 @@ function lanes(list){
   });
   close();return list;
 }
+let holding=false, noClick=0;
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)), snap=m=>Math.round(m/30)*30;
+// 長押し：上下の端を引くと時間を変え、真ん中を引くと移動
+function longPress(node,begin){
+  const start=(x,y,touch)=>{
+    let timer=0,drag=null;
+    const point=ev=>touch?ev.touches[0]:ev;
+    const move=ev=>{const p=point(ev);
+      if(drag){ev.preventDefault();drag.move(p.clientX,p.clientY+scrollY)}
+      else if(Math.hypot(p.clientX-x,p.clientY-y)>8)finish(false)};
+    const finish=save=>{
+      clearTimeout(timer);
+      removeEventListener(touch?'touchmove':'mousemove',move);
+      removeEventListener(touch?'touchend':'mouseup',up);
+      if(touch)removeEventListener('touchcancel',cancel);
+      if(drag){const d=drag;drag=null;holding=false;noClick=Date.now()+600;d.end(save)}
+    };
+    const up=ev=>{if(drag&&ev.cancelable)ev.preventDefault();finish(true)}, cancel=()=>finish(false);
+    timer=setTimeout(()=>{if(!node.isConnected)return finish(false);holding=true;drag=begin(x,y,y+scrollY);if(navigator.vibrate)navigator.vibrate(20)},400);
+    addEventListener(touch?'touchmove':'mousemove',move,{passive:false});
+    addEventListener(touch?'touchend':'mouseup',up,{passive:false});
+    if(touch)addEventListener('touchcancel',cancel);
+  };
+  let touched=0;
+  node.addEventListener('touchstart',ev=>{if(ev.touches.length===1)start(ev.touches[0].clientX,ev.touches[0].clientY,true)},{passive:true});
+  node.addEventListener('touchend',()=>touched=Date.now());
+  node.addEventListener('mousedown',ev=>{if(ev.button===0&&Date.now()-touched>800)start(ev.clientX,ev.clientY,false)});
+  node.addEventListener('contextmenu',ev=>ev.preventDefault());
+}
+// items=まとめて表示している予定。1日分なら別の日にも動かせる
+function draggable(node,items,week){
+  longPress(node,(x,y,pageY)=>{
+    const v=items[0], r=node.getBoundingClientRect(), edge=Math.min(14,r.height/3);
+    const mode=y-r.top<=edge?'top':r.bottom-y<=edge?'bottom':'move';
+    const colW=$('#area').clientWidth/7, col=week.indexOf(v.date), left0=node.offsetLeft;
+    let s=v.s,e=v.e,shift=0;
+    node.classList.add('drag');
+    const tag=el('b',null,hm(s)+'〜'+hm(e));tag.style.cssText='position:absolute;left:0;top:0;background:#202124;color:#fff;font-size:11px;padding:1px 3px;z-index:5';node.appendChild(tag);
+    return {
+      move(px,py){
+        const delta=(py-pageY)*60/PX;
+        if(mode==='move'){const d=clamp(snap(delta),-v.s,1440-v.e);s=v.s+d;e=v.e+d;
+          if(items.length===1){shift=clamp(Math.round((px-x)/colW),-col,6-col);node.style.left=left0+shift*colW+'px'}}
+        else if(mode==='top')s=clamp(snap(v.s+delta),0,v.e-30);
+        else e=clamp(snap(v.e+delta),v.s+30,1440);
+        const base=parseFloat(node.dataset.top);
+        node.style.top=base+(s-v.s)*PX/60+'px';node.style.height=Math.max(22,(e-s)*PX/60)+'px';
+        tag.textContent=(shift?jp(addDays(v.date,shift))+' ':'')+hm(s)+'〜'+hm(e);
+      },
+      end(save){
+        if(save&&(s!==v.s||e!==v.e||shift))apply([],items.map(x=>({...x,s,e,date:addDays(x.date,shift)})));
+        const top=scrollY;render();scrollTo(0,top);
+      }
+    };
+  });
+}
 function calendar(main){
   const monday=addDays(day,-((toDate(day).getDay()+6)%7));
   const week=[0,1,2,3,4,5,6].map(i=>addDays(monday,i));
@@ -153,7 +223,7 @@ function calendar(main){
   for(let h=from;h<=to;h++){const line=el('div','h');line.style.top=(h-from)*PX+'px';line.appendChild(el('span',null,h+':00'));grid.appendChild(line)}
   const area=el('div');area.id='area';grid.appendChild(area);
   const column=e=>Math.max(0,Math.min(6,Math.floor((e.clientX-area.getBoundingClientRect().left)/area.clientWidth*7)));
-  area.onclick=e=>{if(e.target!==area)return;
+  area.onclick=e=>{if(e.target!==area||Date.now()<noClick)return;
     const s=Math.min(1380,Math.floor(((e.clientY-area.getBoundingClientRect().top)/PX+from)*2)*30);
     edit(null,{type:'book',date:week[column(e)],s,e:s+30})};
   // 空き・不在：同じ内容が続く日は1つにまとめる（終日を下に敷く）
@@ -164,11 +234,12 @@ function calendar(main){
     for(let j=i+1;j<7;j++){const n=shown.find(x=>x.date===week[j]&&!done.has(x.id)&&same(x,v));if(!n)break;cells.push(n);done.add(n.id)}
     const all=run(v), last=all[all.length-1];
     const top=allDay(v)?0:y(v.s), bottom=allDay(v)?(to-from)*PX:y(v.e);
-    const b=el('div','bg '+v.type);
+    const b=el('div','bg '+v.type+(cells.length>1?' wide':''));
     b.appendChild(el('span',null,v.type==='away'?(v.note||'対応不可'):'空き\n'+(all.length>1?md(all[0].date)+'〜'+md(last.date)+'\n':'')+span(v)+(v.note?'\n'+v.note:'')));
     b.style.top=top+'px';b.style.height=bottom-top+'px';
     b.style.left=i*100/7+'%';b.style.width=cells.length*100/7+'%';
-    b.onclick=e=>{e.stopPropagation();const d=week[column(e)];edit(cells.find(x=>x.date===d)||v)};
+    b.dataset.top=top;if(!allDay(v))draggable(b,cells,week);
+    b.onclick=e=>{e.stopPropagation();if(Date.now()<noClick)return;const d=week[column(e)];edit(cells.find(x=>x.date===d)||v)};
     area.appendChild(b);
   });
   week.forEach((d,i)=>{
@@ -180,7 +251,8 @@ function calendar(main){
       b.style.left=(i+v.lane*.8/v.n)*100/7+'%';b.style.width=.8/v.n*100/7+'%';b.style.background=color(v.who);
       b.appendChild(el('b',null,v.who));b.appendChild(el('div',null,hm(v.s)));
       if(v.note)b.appendChild(el('div',null,v.note));
-      b.onclick=()=>edit(v);area.appendChild(b);
+      b.dataset.top=y(v.s);draggable(b,[v],week);
+      b.onclick=()=>{if(Date.now()>=noClick)edit(v)};area.appendChild(b);
     });
   });
 }
@@ -314,7 +386,7 @@ function voice(){
   });
   const file=el('input');file.type='file';file.accept='audio/*,.m4a,.mp3,.wav,.mp4';file.hidden=true;d.appendChild(file);
   file.onchange=()=>{const f=file.files[0];if(f)sendFile(f,f.name)};
-  const pick=button(d,'📁 録音ファイル','sub',()=>file.click());
+  const pick=button(d,'📁 録音ファイル','sub',()=>file.click());pick.hidden=!owner;
   const write=button(d,'文字で書く','sub',()=>{
     write.hidden=true;const box=el('textarea');box.rows=3;d.appendChild(box);
     button(d,'読み取る','',()=>{if(box.value.trim())ask('parse',[box.value])});box.focus();
@@ -322,6 +394,14 @@ function voice(){
   button(d,'閉じる','sub',()=>d.close());
   d.addEventListener('close',()=>{closed=true;if(rec&&rec.state!=='inactive')rec.stop();stopMic()},{once:true});
 }
+// 上の日付を横に滑らせると週が変わる
+(()=>{const h=$('#head');let p=null;
+  h.addEventListener('pointerdown',e=>p=[e.clientX,e.clientY]);
+  h.addEventListener('pointercancel',()=>p=null);
+  h.addEventListener('pointerup',e=>{if(!p||!data||view!=='cal')return;const dx=e.clientX-p[0],dy=e.clientY-p[1];p=null;
+    if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5){noClick=Date.now()+400;day=addDays(day,dx<0?7:-7);render()}});
+  h.addEventListener('click',e=>{if(Date.now()<noClick){e.stopPropagation();e.preventDefault()}},true);
+})();
 // 画面下のタブとボタン
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{if(data){view=b.dataset.v;render();scrollTo(0,0)}});
 $('#mic').onclick=()=>{if(data)voice()};
@@ -335,8 +415,8 @@ function start(){
 start();
 function refresh(){
   const a=document.activeElement;
-  if(!data||waiting||$('#dlg').open||document.hidden||(a&&a.tagName==='INPUT'))return;
-  api('load',[]).then(d=>{if(!waiting&&!$('#dlg').open){data=d;const y=scrollY;render();scrollTo(0,y)}}).catch(()=>{});
+  if(!data||waiting||holding||$('#dlg').open||document.hidden||(a&&a.tagName==='INPUT'))return;
+  api('load',[]).then(d=>{if(!waiting&&!holding&&!$('#dlg').open){data=d;const y=scrollY;render();scrollTo(0,y)}}).catch(()=>{});
 }
 setInterval(refresh,30000);document.addEventListener('visibilitychange',refresh);
 </script></body></html>
